@@ -328,8 +328,3 @@ Measured on: **TODO**
 
 The first version was written before the Git repository was created, and much of it before its tests. The early commits therefore do not show a Red-Green-Refactor history. **TODO:** name the later features or fixes that were built test-first.
 
-### Reflection
-
-**TODO:** write 3 or 4 sentences in your own words: where AI saved time, what you had to correct, and what you would do differently.
-
-The AI chat histories are in the [`prompts/`](prompts/) folder.
