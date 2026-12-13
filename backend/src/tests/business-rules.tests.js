@@ -193,6 +193,13 @@ describe("T7.1 API business-rule acceptance", () => {
     expect(combined.status).toBe(200);
     expect(combined.body.events).toHaveLength(1);
 
+    const toDate = futureDate(10).toISOString().slice(0, 10);
+    const dateTo = await request(app)
+      .get(`/api/events/search?to=${toDate}`)
+      .set(auth(adminToken));
+    expect(dateTo.status).toBe(200);
+    expect(dateTo.body.events.some((event) => event.eventCode === "SEARCH-001")).toBe(true);
+
     const regexSafe = await request(app)
       .get("/api/events/search?name=.%5B%5D%28%29%5E%24%2A%2B%3F")
       .set(auth(adminToken));
