@@ -1,165 +1,254 @@
 # Event Ticket Booking System
 
-A full-stack application for discovering upcoming events, booking tickets, and managing event inventory. It includes a React web interface and an authenticated REST API backed by MongoDB.
+A full-stack application to discover upcoming events, book tickets and manage event inventory. Built for the Incubyte TDD kata with a Node.js and Express REST API, MongoDB, optional Redis, and a React single-page application.
 
-## What you can do
+## Live demo
 
-- Create an account, sign in, and sign out.
-- Browse upcoming events, search and filter by name, venue, category, dates, and price.
-- View six events initially and reveal the next six with **Load more events**.
+| Service | URL |
+|---|---|
+| DEMO URL (Render) | https://event-booking-system-2v50.onrender.com |
+| API health check | https://event-booking-system-2v50.onrender.com/api/health |
+
+If the API has been idle, the first request may be slow.
+
+### Demo accounts
+
+| Role | Email | Password | What you can test |
+|---|---|---|---|
+| Admin | `admin@example.com` | `ChangeMe123!` | Add, edit and delete events, add seats |
+| User | `test@test.com` | `Test@123` | Search, book tickets, view and cancel bookings |
+
+These accounts exist only for reviewing this demo.
+
+## Contents
+- [Features](#features)
+- [Business rules](#business-rules)
+- [Tech stack](#tech-stack)
+- [Architecture](#architecture)
+- [Run locally](#run-locally)
+- [Configuration](#configuration)
+- [API reference](#api-reference)
+- [Rate limiting and caching](#rate-limiting-and-caching)
+- [Testing and test report](#testing-and-test-report)
+- [My AI Usage](#my-ai-usage)
+
+## Features
+
+**All signed-in users**
+
+- Register, log in and log out. The session is restored when the page reloads.
+- Browse upcoming events, six at a time, with **Load more events**.
+- Search and filter by name, venue, category, date range and price range.
 - Book one or more tickets and see the total price before confirming.
-- Review booking history and cancel eligible bookings.
-- Use an administrator account to create, edit, and delete events or add seats.
+- View booking history and cancel eligible bookings.
 
-### Typical user flow
+**Administrators**
 
-1. Register or sign in.
-2. Browse events or use the filters to find one.
-3. Select **Book tickets**, choose a quantity, and confirm.
-4. Open **My bookings** to review the booking or cancel it before the event starts.
+- Create, edit and delete events.
+- Add seats to an event.
 
-### Typical administrator flow
+Admin controls appear on the events page only for the `admin` role, and the API enforces the same permission.
 
-1. Sign in with an administrator account.
-2. On the Events page, create an event or use the event-card controls to edit it, add seats, or delete it.
-3. New and updated events appear in the upcoming event list.
+## Business rules
 
-## Technology
+| Rule | How it works |
+|---|---|
+| Unique event code | Codes are stored in uppercase. A duplicate on create or update is rejected. |
+| Ticket count | Must be a whole number, at least 1 and no more than the seats available. |
+| No overselling | Seats are reserved with an atomic database update. |
+| No past events | Events that have already started cannot be booked, and the Book button is disabled. |
+| Booking record | Stores the user, event, tickets, total price, booking time and status. |
+| Price at booking | The total uses the ticket price at the time of booking. |
+| Cancellation | Only the owner can cancel, only before the event starts, and only once. The seats are returned. |
+| Deleted events | A booking keeps an event snapshot, so booking history stays readable. |
+| Roles | Public registration always creates a regular user. Admins are created by a seed command. |
+
+## Tech stack
 
 | Area | Technologies |
 |---|---|
 | Backend | Node.js, Express 5, MongoDB, Mongoose, JWT, Zod |
-| Frontend | React 19, Vite, Redux Toolkit, React Router, Tailwind CSS |
+| Frontend | React 19, Vite, Redux Toolkit, React Router, Axios, Tailwind CSS v4 |
 | Caching and rate limiting | Redis (optional at runtime) |
-| Tests | Jest, Supertest, MongoDB Memory Server, React Testing Library |
+| Testing | Jest, Supertest, MongoDB Memory Server, React Testing Library |
 | Code quality | ESLint |
 
 ## Architecture
 
-The backend separates HTTP routes, middleware, controllers, business services, and Mongoose models. MongoDB is the source of truth; Redis is an optional cache and rate-limit store.
-
-The frontend is organized by feature. Pages and components call feature hooks, hooks dispatch Redux Toolkit actions, and API modules make HTTP requests. The Vite development server proxies `/api` requests to the backend.
-
 ```text
-Browser
-  -> React pages and components
-  -> feature hooks and Redux state
-  -> API modules
+React pages and components
+  -> feature hooks
+  -> Redux Toolkit slices and thunks
+  -> API modules (Axios)
   -> Express routes and middleware
   -> controllers and services
-  -> MongoDB
-       Redis is optional for caching and rate-limit storage
+  -> Mongoose models -> MongoDB
+                        Redis (optional cache and rate-limit store)
 ```
 
-## Requirements
+### Backend layers
 
-- Node.js 22 or newer and npm.
-- MongoDB, running locally or available through a MongoDB connection URI.
-- Redis is optional. The application continues without it.
+| Layer | Responsibility |
+|---|---|
+| Routes | Map URLs to handlers |
+| Middleware | Authentication, roles and other request checks |
+| Controllers | Handle the request and response |
+| Services | Business logic |
+| Models | Mongoose schemas |
+
+MongoDB is the source of truth. Redis only speeds up reads and stores rate-limit counters.
+
+### Frontend structure
+
+The frontend is component based and organised by feature. Each feature keeps its own API calls, components, hooks, pages and Redux slice.
+
+```text
+frontend/src/
+├── main.jsx        Entry point
+├── app/            Providers, routes, layout, store, interceptors, global styles
+├── features/
+│   ├── auth/       api, components, hooks, pages, auth.slice.js
+│   ├── event/      api, components, hooks, pages, event.slice.js, categories.js
+│   └── booking/    api, components, hooks, pages, booking.slice.js
+├── shared/         HTTP client, reusable UI components, format and error helpers
+└── test/           Test-only mocks
+```
+
+| Path | Page | Access |
+|---|---|---|
+| `/login` | Login | Guests |
+| `/register` | Registration | Guests |
+| `/` | Events, search, booking and admin controls | Signed-in users |
+| `/my-bookings` | Booking history and cancellation | Signed-in users |
+
+Unknown paths redirect to `/`. A `401` response (other than from login) clears the session. A temporary failure while restoring the session shows a retry screen and keeps the token.
 
 ## Run locally
 
-### 1. Configure and start the backend
+### Requirements
 
-Start MongoDB first. In a PowerShell terminal:
+- Node.js 22 or newer, with npm
+- MongoDB, local or hosted
+- Redis (optional; the app works without it)
 
-```powershell
-Set-Location backend
+### 1. Backend
+
+```bash
+cd backend
 npm install
-Copy-Item .env.example .env
+cp .env.example .env        # PowerShell: Copy-Item .env.example .env
 ```
 
-Edit `.env` and set `MONGO_URI`, a strong `JWT_SECRET`, and administrator credentials. Set `PORT=4000` for local development: the current Vite proxy forwards API requests to port 4000, while the backend sample environment file defaults to port 5000.
+Set these values in `backend/.env`:
 
-Create the administrator account, then start the API:
+```dotenv
+PORT=5000
+MONGO_URI=mongodb://127.0.0.1:27017/event-booking
+JWT_SECRET=replace-with-a-long-random-string
+CLIENT_URL=http://localhost:5173
+ADMIN_NAME=Admin
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=ChangeMe123!
+```
 
-```powershell
+Create the admin account and start the API:
+
+```bash
 npm run seed:admin
 npm run dev
 ```
 
-Keep this terminal open. The API listens on `http://localhost:4000`; its health checks are `GET /health` and `GET /api/health`.
+The API runs on `http://localhost:5000`.
 
-### 2. Start the frontend
+### 2. Frontend
 
-In a second terminal:
+In a second terminal, from the repository root:
 
-```powershell
-Set-Location frontend
+```bash
+cd frontend
 npm install
+cp .env.example .env.local  # PowerShell: Copy-Item .env.example .env.local
+```
+
+Point the frontend at your local API in `frontend/.env.local`:
+
+```dotenv
+VITE_API_URL=http://localhost:5000/api
+```
+
+```bash
 npm run dev
 ```
 
-Open the local address printed by Vite (normally `http://localhost:5173`). Register a user account to browse events. Use the administrator credentials configured for the seed step to access event-management controls.
+Open the address Vite prints, normally `http://localhost:5173`.
 
-The frontend's HTTP client currently uses `/api` directly. `VITE_API_URL` is present in the sample frontend environment, but it does not currently override that client setting. In production, configure the web host or reverse proxy to route `/api` requests to the backend.
+### 3. Try it
 
-### macOS or Linux
-
-Use `cd backend` / `cd frontend` and `cp .env.example .env` in place of the PowerShell directory and copy commands. The remaining npm commands are the same.
+- Log in as the admin to create a few events.
+- Register a regular user (for example `test@test.com` / `Test@123`) to search, book and cancel.
 
 ## Configuration
 
-Backend settings belong in `backend/.env`. Do not commit credentials or production connection strings.
+Backend settings live in `backend/.env`. Never commit real credentials or production connection strings.
 
-| Variable | Purpose |
-|---|---|
-| `NODE_ENV` | Runtime environment; defaults to `development`. |
-| `PORT` | Backend HTTP port; defaults to `5000`. Use `4000` for the current local Vite proxy configuration. |
-| `MONGO_URI` | MongoDB connection URI; required. `MONGODB_URI` is also accepted as a fallback. |
-| `JWT_SECRET` | Secret used to sign tokens; set a unique, strong value. |
-| `JWT_EXPIRES_IN` | Token lifetime; defaults to `1d`. |
-| `CLIENT_URL` | Allowed browser origin for CORS; use `http://localhost:5173` locally. |
-| `REDIS_URL` | Optional Redis connection URI. |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Optional Redis connection settings when `REDIS_URL` is not used. The port defaults to `6379`. |
-| `RATE_LIMIT_LOGIN` | Failed login attempts per IP per 15 minutes; defaults to `10`. |
-| `RATE_LIMIT_REGISTER` | Registration requests per IP per hour; defaults to `10`. |
-| `RATE_LIMIT_SEARCH` | Search requests per IP per minute; defaults to `30`. |
-| `RATE_LIMIT_GENERAL` | API requests per IP per minute; defaults to `100`. |
-| `TRUST_PROXY` | `off` by default. Set to a positive proxy-hop count only when deployed behind a trusted proxy. |
-| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Credentials and display name used by the administrator seed command. |
+| Variable | Purpose | Default |
+|---|---|---|
+| `NODE_ENV` | Runtime environment | `development` |
+| `PORT` | API port | `5000` |
+| `MONGO_URI` | MongoDB connection URI (`MONGODB_URI` also works) | required |
+| `JWT_SECRET` | Secret used to sign tokens | required |
+| `JWT_EXPIRES_IN` | Token lifetime | `1d` |
+| `CLIENT_URL` | Allowed browser origin for CORS | none |
+| `REDIS_URL` | Redis connection URI | optional |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Used when `REDIS_URL` is not set | port `6379` |
+| `RATE_LIMIT_LOGIN` | Failed logins per IP per 15 minutes | `10` |
+| `RATE_LIMIT_REGISTER` | Registrations per IP per hour | `10` |
+| `RATE_LIMIT_SEARCH` | Searches per IP per minute | `30` |
+| `RATE_LIMIT_GENERAL` | API requests per IP per minute | `100` |
+| `TRUST_PROXY` | Number of trusted proxy hops in deployment | `off` |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Used by `npm run seed:admin` | required for seeding |
 
-The frontend sample environment sets `VITE_API_URL=/api`; local development uses the Vite proxy described above.
+The frontend has one setting, `VITE_API_URL`, which defaults to `/api`.
 
-## API
+## API reference
 
-All business API endpoints are mounted under `/api`; the standalone `GET /health` check is outside that prefix. Event and booking operations require authentication unless noted. Administrator event-management endpoints require the `admin` role. Requests and responses use JSON except `GET /health`, which returns plain text.
+Requests and responses use JSON. Event and booking endpoints need authentication (`Authorization: Bearer <token>` or the HTTP-only cookie).
+
+### Auth
+
+| Method and path | Access | Body | Success |
+|---|---|---|---|
+| `POST /api/auth/register` | Public | `name`, `email`, `password` | `201` user and token |
+| `POST /api/auth/login` | Public | `email`, `password` | `200` user and token |
+| `GET /api/auth/me` | Signed in | none | `200` current user |
+| `POST /api/auth/logout` | Public | none | `200` cookie cleared |
+
+### Events
 
 | Method and path | Access | Input | Success |
 |---|---|---|---|
-| `POST /api/auth/register` | Public | `{ "name", "email", "password" }` | `201`; user details and token; sets an HTTP-only cookie. |
-| `POST /api/auth/login` | Public | `{ "email", "password" }` | `200`; user details and token; sets an HTTP-only cookie. |
-| `POST /api/auth/logout` | Public | None | `200`; clears the token cookie. |
-| `GET /api/auth/me` | Authenticated | None | `200`; current user details. |
-| `GET /api/events` | Authenticated | Query: `page`, `limit` | `200`; upcoming events and pagination metadata. |
-| `GET /api/events/search` | Authenticated | Query: `name`, `venue`, `category`, `from`/`to` (also `dateFrom`/`dateTo`), `minPrice`, `maxPrice`, `page`, `limit` | `200`; matching upcoming events and pagination metadata. |
-| `POST /api/events` | Admin | `{ "eventCode", "name", "venue", "category", "dateTime", "ticketPrice", "seatsAvailable" }` | `201`; created event. |
-| `PUT /api/events/:id` | Admin | Partial event details: `eventCode`, `name`, `venue`, `category`, `dateTime`, `ticketPrice` | `200`; updated event. Seat counts are changed through the add-seats endpoint. |
-| `DELETE /api/events/:id` | Admin | None | `200`; deleted event ID. |
-| `POST /api/events/:id/add-seats` | Admin | `{ "seats": 1 }` | `200`; updated event. |
-| `POST /api/events/:id/book` | Authenticated | `{ "tickets": 1 }` | `201`; booking details. |
-| `GET /api/bookings/me` | Authenticated | None | `200`; the caller's bookings and count. |
-| `POST /api/bookings/:id/cancel` | Booking owner | None | `200`; cancelled booking. |
-| `GET /health` | Public | None | `200`; plain-text health response. |
-| `GET /api/health` | Public | None | `200`; `{ "success": true }`. |
+| `GET /api/events` | Signed in | Query: `page`, `limit` | `200` upcoming events |
+| `GET /api/events/search` | Signed in | Query: `name`, `venue`, `category`, `from`, `to`, `minPrice`, `maxPrice`, `page`, `limit` | `200` matching events |
+| `POST /api/events` | Admin | `eventCode`, `name`, `venue`, `category`, `dateTime`, `ticketPrice`, `seatsAvailable` | `201` created event |
+| `PUT /api/events/:id` | Admin | Any event detail except seats | `200` updated event |
+| `DELETE /api/events/:id` | Admin | none | `200` deleted ID |
+| `POST /api/events/:id/add-seats` | Admin | `{ "seats": 50 }` | `200` updated event |
 
-Event list and search API pagination defaults to page `1` and limit `10`; the API allows a maximum limit of `100`. Responses include `events` and `pagination` with `total`, `page`, `limit`, and `totalPages`. The web interface reveals the fetched results six at a time.
+Categories are `concert`, `conference`, `sports` and `theatre`. Search also accepts `dateFrom` and `dateTo`. Lists are sorted by start time and paginated (page `1`, limit `10`, maximum `100`), with `total`, `page`, `limit` and `totalPages` returned.
 
-### Event and booking rules
+### Bookings
 
-- Event codes are stored uppercase and must be unique.
-- Public registration always creates a regular user; administrator privileges are assigned through the seed command.
-- Categories are `concert`, `conference`, `sports`, and `theatre`.
-- Events must have a future date and time to be created or updated.
-- Only upcoming events appear in list and search results, ordered by start time.
-- Ticket quantities must be whole numbers of at least one. Seat reservations use an atomic update to prevent overselling.
-- Booking totals use the ticket price at booking time.
-- Only the booking owner can cancel, and only before the event starts. Successful cancellation returns the seats once.
-- A booking keeps an event snapshot so booking history remains available if its event is deleted.
+| Method and path | Access | Body | Success |
+|---|---|---|---|
+| `POST /api/events/:id/book` | Signed in | `{ "tickets": 2 }` | `201` booking |
+| `GET /api/bookings/me` | Signed in | none | `200` your bookings |
+| `POST /api/bookings/:id/cancel` | Booking owner | none | `200` cancelled booking |
+
+### Health
+
+`GET /health` returns plain text. `GET /api/health` returns `{ "success": true }`.
 
 ### Errors
-
-Standard API errors use this shape:
 
 ```json
 {
@@ -171,34 +260,76 @@ Standard API errors use this shape:
 }
 ```
 
-Validation errors may also include an `errors` array. Common statuses include `400` for invalid input, `401` for missing or invalid authentication, `403` for insufficient permissions, `404` for missing resources, `409` for business-rule conflicts, and `429` for rate limits.
+Validation errors may include an `errors` array.
+
+| Status | Meaning |
+|---|---|
+| `400` | Invalid input |
+| `401` | Missing or invalid authentication |
+| `403` | Not enough permission |
+| `404` | Resource not found |
+| `409` | Business rule conflict |
+| `429` | Rate limit reached |
 
 ## Rate limiting and caching
 
-The API applies the general limit to `/api` routes and additional limits to login, registration, and event search. Defaults are listed in the configuration table. Successful logins do not count toward the failed-login limit. When Redis is available, rate-limit counters use Redis; otherwise they use in-process memory. These per-IP limits are not a substitute for an edge firewall or CDN/WAF when defending a public production deployment.
+- A general limit applies to `/api` routes, with extra limits on login, registration and search. Successful logins do not count towards the login limit.
+- Rate-limit counters are kept in Redis when available, otherwise in memory.
+- Event list and search responses are cached for 60 seconds when Redis is configured. Event changes clear the cache.
+- User details and missing-user lookups are cached for up to 60 seconds, so a role or account change can take that long to apply.
+- If Redis is unavailable, the app keeps working from MongoDB.
 
-Event list and search responses are cached for 60 seconds when Redis is configured. Event mutations invalidate the cached event data. Authenticated user details and missing-user lookups are also cached for up to 60 seconds; changes to a user's role or account may take that long to be reflected. Redis is optional; the application continues to use MongoDB when Redis is unavailable.
+Per-IP limits do not stop a distributed attack. A public production system would also need a CDN or web application firewall.
 
-## Tests and checks
+## Testing and test report
 
-Run commands from the relevant package directory.
-
-Backend:
+Backend tests use an in-memory MongoDB server, so no database is needed. Frontend tests run in jsdom.
 
 ```bash
-npm test -- --runInBand
+# in backend/
 npm run test:coverage -- --runInBand
 npm run lint
-```
 
-Frontend:
-
-```bash
-npm test -- --runInBand
+# in frontend/
 npm test -- --coverage --runInBand
 npm run lint
 npm run build
 ```
 
-Backend tests use MongoDB Memory Server and do not require a real database. Frontend tests run in Jest with jsdom and React Testing Library. Coverage commands print measured results; run them against the current checkout when recording assessment results.
+### Test report
 
+**TODO:** run the coverage commands and record the real results.
+
+| Project | Suites | Tests | Statements | Branches | Functions | Lines |
+|---|---|---|---|---|---|---|
+| Backend | TODO | TODO | TODO | TODO | TODO | TODO |
+| Frontend | TODO | TODO | TODO | TODO | TODO | TODO |
+
+Measured on: **TODO**
+
+## My AI Usage
+
+### Tools used
+
+| Tool | Used for |
+|---|---|
+| Claude (Anthropic) | Planning, writing detailed build prompts, Jest tests and code review |
+| **TODO:** coding assistant name | **TODO:** what it generated or changed |
+| Google Stitch | **TODO:** confirm it was used for UI designs, or remove this row |
+
+### How I used them
+
+- **Planning:** I split the brief into module-by-module tasks and kept project context files so the AI stayed within the agreed scope.
+- **Backend:** I wrote the authentication controllers for register, login and current user, then asked AI for Jest tests and a review.
+- **Frontend:** I set the rules for architecture, stack and visual design, and used AI to turn them into a detailed build prompt.
+- **Hardening:** I planned business-rule tests, rate limiting and caching with AI to protect the database from request flooding.
+
+### Development process
+
+The first version was written before the Git repository was created, and much of it before its tests. The early commits therefore do not show a Red-Green-Refactor history. **TODO:** name the later features or fixes that were built test-first.
+
+### Reflection
+
+**TODO:** write 3 or 4 sentences in your own words: where AI saved time, what you had to correct, and what you would do differently.
+
+The AI chat histories are in the [`prompts/`](prompts/) folder.
